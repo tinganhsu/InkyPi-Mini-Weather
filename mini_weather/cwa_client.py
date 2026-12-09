@@ -15,6 +15,16 @@ from zoneinfo import ZoneInfo
 
 logger = logging.getLogger(__name__)
 
+
+def redact_secrets(text: str, *secrets) -> str:
+    """Replace every API key in ``text`` (keys sent in a URL end up in error messages)."""
+    text = str(text)
+    for secret in secrets:
+        secret = str(secret or "").strip()
+        if len(secret) >= 6:
+            text = text.replace(secret, "***")
+    return text
+
 CWA_BASE_URL = "https://opendata.cwa.gov.tw/api/v1/rest/datastore"
 TAIPEI_TZ = ZoneInfo("Asia/Taipei")
 
@@ -457,7 +467,11 @@ def fetch_cwa_weekly_forecast(
     try:
         response = requests.get(url, params=params, timeout=timeout)
     except requests.RequestException as exc:
-        raise RuntimeError(f"CWA request network error: {exc}") from exc
+        # The key is a query parameter, and requests puts the full URL in the
+        # message; drop the original exception too, its traceback has the URL.
+        raise RuntimeError(
+            f"CWA request network error: {redact_secrets(exc, api_key)}"
+        ) from None
 
     if response.status_code == 401:
         raise RuntimeError("CWA API key rejected (HTTP 401).")
@@ -602,8 +616,10 @@ def fetch_and_build_template_params(
             )
         except Exception as exc:  # try next name variant
             last_error = exc
-            logger.warning("CWA fetch/parse failed for %r: %s", candidate, exc)
+            logger.warning(
+                "CWA fetch/parse failed for %r: %s", candidate, redact_secrets(exc, api_key)
+            )
             continue
     if last_error:
-        raise RuntimeError(str(last_error)) from last_error
+        raise RuntimeError(redact_secrets(last_error, api_key)) from None
     raise RuntimeError("CWA location name is required.")

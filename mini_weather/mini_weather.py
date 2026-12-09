@@ -11,10 +11,10 @@ from plugins.weather.weather import UNITS, Weather
 
 try:
     # Package-relative import when loaded as plugins.mini_weather.mini_weather
-    from .cwa_client import fetch_and_build_template_params
+    from .cwa_client import fetch_and_build_template_params, redact_secrets
 except ImportError:
     # Fallback for flat plugin layout used by some installers
-    from cwa_client import fetch_and_build_template_params  # type: ignore
+    from cwa_client import fetch_and_build_template_params, redact_secrets  # type: ignore
 
 logger = logging.getLogger(__name__)
 
@@ -720,8 +720,11 @@ class MiniWeather(Weather):
                 language,
             )
         except Exception as exc:
-            logger.error("%s request failed: %s", weather_provider, exc)
-            raise RuntimeError(f"{weather_provider} request failure, please check logs.") from exc
+            # OpenWeatherMap (appid=) and CWA (Authorization=) take the key in the
+            # URL, which network errors repeat; never log or chain it.
+            keys = [device_config.load_env_key(k) for k in ("OPEN_WEATHER_MAP_SECRET", "CWA_API_KEY")]
+            logger.error("%s request failed: %s", weather_provider, redact_secrets(exc, *keys))
+            raise RuntimeError(f"{weather_provider} request failure, please check logs.") from None
 
         title = self._resolve_title_with_fallback(settings, weather_provider, lat, long, api_key, language)
 
@@ -937,7 +940,9 @@ class MiniWeather(Weather):
             if is_supported_title(title):
                 return title
         except Exception as exc:
-            logger.warning("Mini Weather title resolution failed, using fallback: %s", exc)
+            logger.warning(
+                "Mini Weather title resolution failed, using fallback: %s", redact_secrets(exc, api_key)
+            )
 
         quick_location = (settings.get("quickLocation") or "").strip()
         quick_location_label = QUICK_LOCATION_LABELS.get(quick_location)

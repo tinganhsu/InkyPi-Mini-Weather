@@ -393,3 +393,42 @@ class CwaClientTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class KeyNeverLeaksTests(unittest.TestCase):
+    """The CWA key is a URL query parameter; a network error must not repeat it."""
+
+    KEY = "CWA-SECRET-1234-ABCD"
+
+    def test_redact_secrets(self):
+        from cwa_client import redact_secrets
+        text = f"url=/api?Authorization={self.KEY}&format=JSON appid=OWMKEY99"
+        out = redact_secrets(text, self.KEY, "OWMKEY99", None, "")
+        self.assertNotIn(self.KEY, out)
+        self.assertNotIn("OWMKEY99", out)
+        self.assertIn("Authorization=***", out)
+
+    def test_network_error_message_and_log_have_no_key(self):
+        import requests
+        from unittest.mock import patch
+        import cwa_client
+
+        class FakeRequestException(Exception):
+            pass
+
+        err = FakeRequestException(
+            "HTTPSConnectionPool(host='opendata.cwa.gov.tw', port=443): Max retries exceeded with url: "
+            f"/api/v1/rest/datastore/F-D0047-091?Authorization={self.KEY}&format=JSON"
+        )
+        # Other tests may replace `requests` with a stub; give it what this path uses.
+        with patch.object(requests, "RequestException", FakeRequestException, create=True), \
+                patch.object(requests, "get", side_effect=err, create=True):
+            with self.assertLogs(cwa_client.logger, level="WARNING") as logs:
+                with self.assertRaises(RuntimeError) as ctx:
+                    cwa_client.fetch_and_build_template_params(
+                        self.KEY, "F-D0047-007", "龜山區", "metric", "24h", lambda *_: ""
+                    )
+        self.assertNotIn(self.KEY, str(ctx.exception))
+        self.assertIsNone(ctx.exception.__cause__)
+        self.assertTrue(ctx.exception.__suppress_context__)
+        self.assertFalse(any(self.KEY in line for line in logs.output))
